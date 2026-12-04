@@ -1,196 +1,211 @@
 /*
- * AnimeSwipeDeck — stack of two cards with a proper exit animation.
+ * AnimeSwipeDeck — the "just give me something" stack on the home screen.
  *
- * Choreography on swipe:
- *   1. Gesture threshold crossed (pointer release or ✕/➜ button) — we record
- *      an "exiting" direction on the top card.
- *   2. The top card animates fully off-screen in that direction while the
- *      peek card simultaneously grows from scale 0.96 → 1 and fades from
- *      85% → 100% opacity, stepping into the "front" slot.
- *   3. After the animation duration, we swap the queue (peek becomes the new
- *      top, a fresh random MAL id takes the peek slot) and clear the exit
- *      state. Because the peek was already rendered at the final
- *      position/opacity during step 2, the swap is visually seamless.
+ * Interaction:
+ *   - Swipe/flick the top card either way, or press "Volgende" / → / PageDown
+ *     (presenter clickers send those) for the next anime.
+ *   - "Vorige" / ← / PageUp brings the last skipped card back.
+ *   - "Teken dit!" on the card (or Enter) picks it.
  *
- * Duplicates across the deck are allowed (many players = random walk), but
- * we never let the same MAL id appear twice in a row — `pickFromCatalog`
- * receives the outgoing id as an exclusion.
+ * Rendering: three cards, keyed by MAL id — the top card, the peek card
+ * behind it, and a hidden third card whose cover is already loading. Because
+ * keys follow the anime and not the slot, the peek card *is* the next top
+ * card: when the top card flies off nothing remounts, so covers never flash.
+ * Cards are listed in a fixed order (top → back) with explicit z-index so
+ * React never has to move DOM nodes, which would restart CSS transitions.
+ *
+ * Which anime appear, and in which order, is decided in lib/deck.js.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
+import { ArrowRight, Undo2 } from "lucide-react";
+import { useDeck } from "../../hooks/useDeck.js";
 import { useSwipeGesture } from "../../hooks/useSwipeGesture.js";
-import { pickFromCatalog } from "../../lib/random.js";
+import { swipeProgress } from "../../lib/swipe.js";
 import { cn } from "../../lib/cn.js";
+import { displayTitle } from "../../lib/catalog.js";
 import { SwipeCard } from "./SwipeCard.jsx";
 
-// Kept in one place so the feel can be retuned from a single constant.
-const EXIT_MS = 320;
-const EXIT_DISTANCE = "120vw";
+const EXIT_MS = 300;
+const SETTLE = "transform 260ms cubic-bezier(.2,.8,.2,1), opacity 260ms ease-out";
 
-const ActionButton = ({ label, symbol, tone, onClick }) => (
+/** Rest pose per depth: 0 = top, 1 = peeking behind, 2 = hidden, preloading. */
+const REST = [
+    { transform: "translate3d(0, 0, 0) rotate(0deg)", opacity: 1 },
+    { transform: "translate3d(0, 12px, 0) scale(0.95)", opacity: 1 },
+    { transform: "translate3d(0, 24px, 0) scale(0.9)", opacity: 0 },
+];
+
+const isTypingTarget = (el) =>
+    el instanceof HTMLElement &&
+    (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+
+const RoundButton = ({ label, onClick, disabled, children }) => (
     <button
         type="button"
         onClick={onClick}
-        className={cn(
-            "inline-flex size-14 md:size-16 items-center justify-center rounded-full",
-            "text-2xl font-semibold shadow-(--shadow-card)",
-            "transition-[transform,box-shadow] duration-150 hover:shadow-(--shadow-card-hover) active:translate-y-px",
-            "focus-ring",
-            tone === "reject"
-                ? "border border-sumi/30 bg-washi-soft text-sumi hover:bg-washi-deep"
-                : "border border-sumi/30 bg-washi-soft text-spirit hover:bg-washi-deep"
-        )}
+        disabled={disabled}
         aria-label={label}
+        title={label}
+        className={cn(
+            "inline-flex size-14 items-center justify-center rounded-full md:size-16",
+            "border border-sumi/30 bg-washi-soft text-sumi shadow-(--shadow-card)",
+            "transition-[transform,box-shadow,opacity] duration-150",
+            "hover:bg-washi-deep hover:shadow-(--shadow-card-hover) active:translate-y-px",
+            "disabled:pointer-events-none disabled:opacity-35",
+            "focus-ring"
+        )}
     >
-        <span aria-hidden>{symbol}</span>
+        {children}
     </button>
 );
 
 export const AnimeSwipeDeck = ({ catalog }) => {
     const [, setLocation] = useLocation();
-
-    // Pick two distinct starting MAL ids. useMemo (not useState initialiser)
-    // so swapping the catalog reshuffles the deck.
-    const initial = useMemo(() => {
-        const a = pickFromCatalog(catalog);
-        const b = pickFromCatalog(catalog, a);
-        return [a, b];
-    }, [catalog]);
-
-    const [queue, setQueue] = useState(initial);
-    const [exiting, setExiting] = useState(null); // "left" | "right" | null
+    const deck = useDeck(catalog);
+    const [exit, setExit] = useState(null); // { id, direction } while flying off
+    const [returningId, setReturningId] = useState(null);
     const exitTimerRef = useRef(null);
+    const deckRef = useRef(null);
 
-    // Top-up the queue if a slot becomes null (rare filter edge case).
-    useEffect(() => {
-        if (queue[0] == null || queue[1] == null) {
-            setQueue([pickFromCatalog(catalog), pickFromCatalog(catalog, queue[0])]);
-        }
-    }, [queue, catalog]);
+    useEffect(() => () => window.clearTimeout(exitTimerRef.current), []);
 
-    // Always clean up the pending exit timer on unmount.
-    useEffect(
-        () => () => {
-            if (exitTimerRef.current !== null) {
-                window.clearTimeout(exitTimerRef.current);
-            }
+    const current = deck.current;
+
+    const next = useCallback(
+        (direction = "left") => {
+            if (exit || !current) return;
+            setReturningId(null);
+            setExit({ id: current.mal_id, direction });
+            exitTimerRef.current = window.setTimeout(() => {
+                deck.advance();
+                setExit(null);
+            }, EXIT_MS);
         },
-        []
+        [exit, current, deck]
     );
 
-    const triggerExit = (direction) => {
-        if (exiting) return; // Already animating — ignore double-taps.
-        setExiting(direction);
+    const back = useCallback(() => {
+        if (exit || !deck.previous) return;
+        setReturningId(deck.previous.mal_id);
+        deck.goBack();
+    }, [exit, deck]);
 
-        exitTimerRef.current = window.setTimeout(() => {
-            setQueue(([, next]) => [next, pickFromCatalog(catalog, next)]);
-            setExiting(null);
-            exitTimerRef.current = null;
-        }, EXIT_MS);
+    const pick = useCallback((entry) => setLocation(`/anime/${entry.mal_id}`), [setLocation]);
+
+    const gesture = useSwipeGesture({ onSwipe: next, enabled: !exit && Boolean(current) });
+
+    // Keyboard + presenter-clicker support. Ignored while typing in the
+    // search box or while a disclosure menu (genre/season) is open.
+    useEffect(() => {
+        const onKey = (event) => {
+            if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (isTypingTarget(event.target) || document.querySelector("details[open]")) return;
+
+            if (event.key === "ArrowRight" || event.key === "PageDown") {
+                event.preventDefault();
+                next("left");
+            } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+                event.preventDefault();
+                back();
+            } else if (event.key === "Enter") {
+                // Only when nothing else is focused — Enter on a focused
+                // button should keep doing what that button does.
+                const focus = document.activeElement;
+                if (current && (focus === document.body || focus === deckRef.current)) {
+                    event.preventDefault();
+                    pick(current);
+                }
+            }
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [next, back, pick, current]);
+
+    const cards = [current, ...deck.upcoming];
+    const progress = gesture.dragging ? swipeProgress(gesture.dx, gesture.width) : 0;
+
+    const styleFor = (entry, depth) => {
+        if (depth === 0 && exit?.id === entry.mal_id) {
+            const sign = exit.direction === "right" ? 1 : -1;
+            return {
+                transform: `translate3d(${sign * 130}%, 30px, 0) rotate(${sign * 22}deg)`,
+                opacity: 0,
+                transition: `transform ${EXIT_MS}ms cubic-bezier(.4,.1,.6,1), opacity ${EXIT_MS}ms ease-in`,
+            };
+        }
+        if (depth === 0) {
+            return {
+                transform: `translate3d(${gesture.dx}px, 0, 0) rotate(${gesture.dx / 18}deg)`,
+                transformOrigin: "50% 110%",
+                transition: gesture.dragging ? "none" : SETTLE,
+            };
+        }
+        // While the top card is dragged or leaving, the peek card grows into
+        // the top slot so it "arrives" rather than popping in afterwards.
+        if (depth === 1 && (exit || progress > 0)) {
+            const p = exit ? 1 : progress;
+            return {
+                transform: `translate3d(0, ${12 * (1 - p)}px, 0) scale(${0.95 + 0.05 * p})`,
+                opacity: 1,
+                transition: exit ? SETTLE : "none",
+            };
+        }
+        if (depth === 2 && exit) return { ...REST[1], transition: SETTLE };
+        return { ...REST[depth], transition: SETTLE };
     };
 
-    const { delta, dragging, handlers } = useSwipeGesture({
-        onSwipe: (direction) => triggerExit(direction),
-    });
-
-    const handlePick = (malId) => {
-        setLocation(`/anime/${malId}`);
-    };
-
-    const topEntry = useMemo(
-        () => catalog.data.find((e) => e.mal_id === queue[0]) ?? null,
-        [catalog, queue]
-    );
-    const peekEntry = useMemo(
-        () => catalog.data.find((e) => e.mal_id === queue[1]) ?? null,
-        [catalog, queue]
-    );
-
-    // Top card style.
-    //   Exit: translate fully off-screen + big rotation + fade out.
-    //   Drag: follow finger with small tilt (delta/24 ≈ 3.3° per 80px).
-    //   Rest: sit centred with a snap-back transition on release.
-    const topStyle = exiting
-        ? {
-              transform: `translateX(${exiting === "right" ? EXIT_DISTANCE : `-${EXIT_DISTANCE}`}) rotate(${exiting === "right" ? 18 : -18}deg)`,
-              transition: `transform ${EXIT_MS}ms cubic-bezier(.5,.05,.3,1), opacity ${EXIT_MS}ms ease-out`,
-              opacity: 0,
-              pointerEvents: "none",
-          }
-        : {
-              transform: `translateX(${delta}px) rotate(${delta / 24}deg)`,
-              transition: dragging
-                  ? "none"
-                  : "transform 180ms cubic-bezier(.2,.7,.2,1)",
-          };
-
-    // Peek card style. Rest: slightly shrunk + faded. Exit: step to front.
-    // Animating in parallel with the top's exit means the new front card
-    // arrives rather than popping in.
-    const peekStyle = exiting
-        ? {
-              transform: "scale(1) translateY(0)",
-              opacity: 1,
-              transition: `transform ${EXIT_MS}ms cubic-bezier(.3,.1,.2,1), opacity ${EXIT_MS}ms ease-out`,
-          }
-        : {
-              transform: "scale(0.96) translateY(4px)",
-              opacity: 0.85,
-              transition: "transform 220ms ease-out, opacity 220ms ease-out",
-          };
+    if (!current) {
+        return <p className="text-center text-sm text-muted">Geen anime om te tonen.</p>;
+    }
 
     return (
         <div className="flex flex-col items-center gap-4">
             <div
-                className="relative w-full max-w-sm aspect-3/4"
-                {...handlers}
-                style={{ touchAction: "pan-y" }}
+                ref={deckRef}
+                tabIndex={-1}
+                role="group"
+                aria-roledescription="kaartenstapel"
+                aria-label={`Willekeurige anime: ${displayTitle(current)}`}
+                className="relative aspect-3/4 w-full select-none outline-none"
+                style={{
+                    touchAction: "pan-y",
+                    // Fit the whole card plus its buttons on a phone screen.
+                    maxWidth: "min(24rem, calc((100svh - 9rem) * 0.75))",
+                }}
+                {...gesture.handlers}
             >
-                {/*
-                    KEY PROP FIX — keying each SwipeCard on its MAL id makes
-                    React unmount the outgoing card at queue-swap time and mount
-                    a fresh one at its rest transform. Without this, the top
-                    slot would keep the same mounted node and visibly animate
-                    "back" from the exit position carrying the new entry's DOM.
-                */}
-                {peekEntry ? (
-                    <SwipeCard
-                        key={`peek-${peekEntry.mal_id}`}
-                        entry={peekEntry}
-                        active={false}
-                        style={peekStyle}
-                        className="scale-in"
-                    />
-                ) : null}
-
-                {topEntry ? (
-                    <SwipeCard
-                        key={`top-${topEntry.mal_id}`}
-                        entry={topEntry}
-                        active={!exiting}
-                        onPick={handlePick}
-                        style={topStyle}
-                    />
-                ) : null}
+                {cards.map((entry, depth) =>
+                    entry ? (
+                        <SwipeCard
+                            key={entry.mal_id}
+                            entry={entry}
+                            depth={depth}
+                            active={depth === 0 && !exit}
+                            dragProgress={depth === 0 ? progress : 0}
+                            onPick={pick}
+                            className={entry.mal_id === returningId ? "card-return" : undefined}
+                            onAnimationEnd={(event) => {
+                                if (event.target === event.currentTarget) setReturningId(null);
+                            }}
+                            style={{ ...styleFor(entry, depth), zIndex: 3 - depth }}
+                        />
+                    ) : null
+                )}
             </div>
 
             <div className="flex items-center gap-5">
-                <ActionButton
-                    label="Volgende anime"
-                    symbol="✕"
-                    tone="reject"
-                    onClick={() => triggerExit("left")}
-                />
-                <p className="text-xs text-muted">
-                    Swipe of tik <strong className="font-semibold text-sumi">Teken dit!</strong>
+                <RoundButton label="Vorige anime" onClick={back} disabled={!deck.previous || Boolean(exit)}>
+                    <Undo2 aria-hidden className="size-6" />
+                </RoundButton>
+                <p className="max-w-44 text-center text-xs leading-snug text-muted">
+                    Swipe voor een andere, of tik{" "}
+                    <strong className="font-semibold text-sumi">Teken dit!</strong>
                 </p>
-                <ActionButton
-                    label="Volgende anime"
-                    symbol="➜"
-                    tone="next"
-                    onClick={() => triggerExit("right")}
-                />
+                <RoundButton label="Volgende anime" onClick={() => next("left")} disabled={Boolean(exit)}>
+                    <ArrowRight aria-hidden className="size-6 text-spirit" />
+                </RoundButton>
             </div>
         </div>
     );

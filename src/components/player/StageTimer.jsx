@@ -3,9 +3,9 @@
  *
  * Visual hierarchy (top to bottom on mobile):
  *   - DAC logo + countdown (prominent but not fullscreen).
- *   - Three hint cards, each with 3 reference thumbnails.
- *     Tapping a thumb opens a peek-mode ImageViewer that keeps the timer
- *     partially visible behind a light backdrop and auto-closes after 6s.
+ *   - Three hint cards: big hint text with its one reference picture beside
+ *     it. Tapping the picture opens a peek-mode ImageViewer that keeps the
+ *     timer partially visible behind a light backdrop and auto-closes after 6s.
  *
  * Stress state (remaining ≤ 10s): hint card borders turn vermillion and the
  * countdown digit turns vermillion too — no fullscreen pulse.
@@ -18,19 +18,22 @@ import { useLocation } from "wouter";
 import { Button } from "../ui/Button.jsx";
 import { ImageViewer } from "../ui/ImageViewer.jsx";
 import { DacLogo } from "../brand/DacLogo.jsx";
-import { HintReferenceImages } from "./HintReferenceImages.jsx";
+import { HintImage, ReferenceLink } from "./HintReference.jsx";
 import { clearRound, getRemainingSeconds } from "../../lib/countdown.js";
 import { cn } from "../../lib/cn.js";
 
 const TOTAL_SECONDS = 60;
 const STRESS_AT = 10;
 
+/**
+ * @param {{ malId: number, hints: import("../../lib/hints.js").Hint[], animeTitle: string }} props
+ */
 export const StageTimer = ({ malId, hints, animeTitle }) => {
     const [, setLocation] = useLocation();
     const [remaining, setRemaining] = useState(() =>
         getRemainingSeconds(malId, TOTAL_SECONDS)
     );
-    const [viewer, setViewer] = useState({ open: false, urls: [], startIndex: 0 });
+    const [peekHint, setPeekHint] = useState(null);
 
     useEffect(() => {
         const id = window.setInterval(() => {
@@ -45,17 +48,6 @@ export const StageTimer = ({ malId, hints, animeTitle }) => {
     const handleNext = () => {
         clearRound(malId);
         setLocation("/");
-    };
-
-    // Peek-mode viewer: we only show the tapped image (no gallery navigation)
-    // but still pass the full set so if we ever change our minds we can open
-    // a gallery later. Today we slice to length 1 to keep the peek experience.
-    const handleThumbClick = (_hintIndex, imageIndex, urls) => {
-        setViewer({
-            open: true,
-            urls: [urls[imageIndex]].filter(Boolean),
-            startIndex: 0,
-        });
     };
 
     const roundedRemaining = Math.max(0, Math.ceil(remaining));
@@ -84,10 +76,10 @@ export const StageTimer = ({ malId, hints, animeTitle }) => {
                 <ol className="flex flex-wrap justify-center gap-2 text-sm text-muted">
                     {hints.map((hint, i) => (
                         <li
-                            key={hint}
+                            key={hint.text}
                             className="rounded-full border border-sumi/20 bg-washi-soft px-3 py-1"
                         >
-                            {i + 1}. {hint}
+                            {i + 1}. {hint.text}
                         </li>
                     ))}
                 </ol>
@@ -131,27 +123,29 @@ export const StageTimer = ({ malId, hints, animeTitle }) => {
             <ol className="flex flex-col gap-3 md:gap-4" aria-label="Tekenbare objecten">
                 {hints.map((hint, index) => (
                     <li
-                        key={hint}
+                        key={hint.text}
                         className={cn(
-                            "stagger-in flex flex-col gap-3 rounded-lg border bg-washi-soft p-4 md:p-5",
+                            "stagger-in flex items-center gap-4 rounded-lg border bg-washi-soft p-4 md:p-5",
                             "shadow-(--shadow-card)",
                             inStress ? "border-vermillion/70" : "border-sumi/15"
                         )}
                         style={{ "--stagger-index": index }}
                     >
-                        <div className="flex items-baseline gap-3">
-                            <span className="font-display text-2xl md:text-3xl text-spirit">
-                                {String(index + 1).padStart(2, "0")}
-                            </span>
-                            <h3 className="font-serif text-xl md:text-2xl font-bold leading-tight text-sumi">
-                                {hint}
-                            </h3>
+                        <div className="flex min-w-0 flex-1 flex-col gap-2">
+                            <div className="flex items-baseline gap-3">
+                                <span className="font-display text-2xl text-spirit md:text-3xl">
+                                    {String(index + 1).padStart(2, "0")}
+                                </span>
+                                <h3 className="font-serif text-xl font-bold leading-tight text-sumi md:text-2xl">
+                                    {hint.text}
+                                </h3>
+                            </div>
+                            <ReferenceLink query={hint.query} />
                         </div>
-                        <HintReferenceImages
-                            animeTitle={animeTitle}
+                        <HintImage
                             hint={hint}
-                            hintIndex={index}
-                            onThumbClick={handleThumbClick}
+                            onOpen={() => setPeekHint(hint)}
+                            className="w-20 flex-none md:w-28"
                         />
                     </li>
                 ))}
@@ -159,10 +153,10 @@ export const StageTimer = ({ malId, hints, animeTitle }) => {
 
             <ImageViewer
                 variant="peek"
-                open={viewer.open}
-                onClose={() => setViewer({ open: false, urls: [], startIndex: 0 })}
-                startIndex={viewer.startIndex}
-                images={viewer.urls}
+                open={Boolean(peekHint?.image)}
+                onClose={() => setPeekHint(null)}
+                images={peekHint?.image ? [peekHint.image.url] : []}
+                caption={() => peekHint?.image?.label ?? peekHint?.text ?? null}
             />
         </main>
     );

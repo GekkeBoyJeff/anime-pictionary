@@ -9,9 +9,6 @@ import { Route, Router, Switch } from "wouter";
 import { Keuzescherm } from "./pages/Keuzescherm.jsx";
 import { Inspiratiescherm } from "./pages/Inspiratiescherm.jsx";
 import { Tekenscherm } from "./pages/Tekenscherm.jsx";
-import { AdminLogin } from "./pages/AdminLogin.jsx";
-import { AdminDashboard } from "./pages/AdminDashboard.jsx";
-import { AdminHintEdit } from "./pages/AdminHintEdit.jsx";
 
 /**
  * Vite exposes `BASE_URL` with a trailing slash. Wouter wants a prefix
@@ -43,9 +40,6 @@ export const App = () => (
             <Route path="/" component={Keuzescherm} />
             <Route path="/anime/:malId" component={Inspiratiescherm} />
             <Route path="/anime/:malId/draw" component={Tekenscherm} />
-            <Route path="/admin" component={AdminDashboard} />
-            <Route path="/admin/login" component={AdminLogin} />
-            <Route path="/admin/hints/:malId" component={AdminHintEdit} />
             <Route component={NotFound} />
         </Switch>
     </Router>

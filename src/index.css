@@ -220,14 +220,15 @@ body::before {
     animation-delay: calc(var(--stagger-index, 0) * 80ms);
 }
 
-/* scale-in — used by the SwipeCard entering the peek slot after a queue swap
-   so a new card feels like it's arriving rather than popping in. */
-@keyframes scale-in {
-    from { opacity: 0; transform: scale(0.92); }
-    to   { opacity: 1; transform: scale(1); }
+/* card-return — the deck's "Vorige" button flies the previous card back in
+   from the left. Only a `from` frame and `backwards` fill: once the animation
+   ends, the card's inline transform (drag position, rest pose) is in charge
+   again. A `both` fill here would pin the transform and break dragging. */
+@keyframes card-return {
+    from { opacity: 0; transform: translate3d(-110%, 0, 0) rotate(-14deg); }
 }
-.scale-in {
-    animation: scale-in 240ms cubic-bezier(.2,.8,.2,1) both;
+.card-return {
+    animation: card-return 300ms cubic-bezier(.2,.8,.2,1) backwards;
 }
 
 /* image-fade-in — swaps skeleton → image smoothly. Set via `data-loaded="true"`

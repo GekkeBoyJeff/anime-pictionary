@@ -20,3 +20,5 @@
 !.env.example
 
 /.next
+# AniList response caches for scripts/build-catalog.mjs (resumable builds)
+/scripts/.anilist-*.json

@@ -1,23 +1,28 @@
 /*
  * GenrePicker — multi-select genre chip.
  *
- * The catalog exposes hundreds of distinct tags. Dumping them all as a flat
- * wrap was overwhelming, so this component organises the sheet into three
- * parts:
+ * Genres are AniList's fixed list (~18), shown with Dutch labels from
+ * lib/genres.js. The sheet has three parts:
  *
- *   1. Search input (sticky at top) — filters both lists live.
- *   2. Populair section — first 8 tags by frequency. Covers 90% of
- *      real-world pictionary needs with zero scrolling.
- *   3. Alle genres — everything else, sorted by the same frequency order.
+ *   1. Search input (sticky at top) — filters on the Dutch label and the
+ *      English original, so "romance" and "romantiek" both work.
+ *   2. Populair section — the 8 most common genres.
+ *   3. Alle genres — the rest, same frequency order.
  *
  * `genres` is expected to arrive already sorted by frequency (see
- * `getAllGenres` in lib/filters.js).
+ * `getAllGenres` in lib/filters.js). Values passed to onChange stay the
+ * English AniList names, because that is what the catalog stores.
  */
 
 import { useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn.js";
+import { genreLabel } from "../../lib/genres.js";
+import { useDismissableDetails } from "../../hooks/useDismissableDetails.js";
 
 const POPULAR_COUNT = 8;
+
+const matchesQuery = (genre, q) =>
+    genre.toLowerCase().includes(q) || genreLabel(genre).toLowerCase().includes(q);
 
 const GenreChip = ({ genre, active, onClick }) => (
     <button
@@ -30,12 +35,13 @@ const GenreChip = ({ genre, active, onClick }) => (
                 : "border-sumi/20 bg-washi hover:border-sumi/50"
         )}
     >
-        {genre}
+        {genreLabel(genre)}
     </button>
 );
 
 export const GenrePicker = ({ genres, value, onChange, className }) => {
     const ref = useRef(null);
+    useDismissableDetails(ref);
     const [query, setQuery] = useState("");
     const selected = new Set(value);
 
@@ -56,13 +62,13 @@ export const GenrePicker = ({ genres, value, onChange, className }) => {
     const visiblePopular = useMemo(() => {
         const q = query.trim().toLowerCase();
         if (!q) return popular;
-        return popular.filter((g) => g.toLowerCase().includes(q));
+        return popular.filter((g) => matchesQuery(g, q));
     }, [popular, query]);
 
     const visibleRest = useMemo(() => {
         const q = query.trim().toLowerCase();
         if (!q) return rest;
-        return rest.filter((g) => g.toLowerCase().includes(q));
+        return rest.filter((g) => matchesQuery(g, q));
     }, [rest, query]);
 
     const hasResults = visiblePopular.length > 0 || visibleRest.length > 0;
@@ -71,7 +77,7 @@ export const GenrePicker = ({ genres, value, onChange, className }) => {
         selected.size === 0
             ? "Genre"
             : selected.size === 1
-              ? Array.from(selected)[0]
+              ? genreLabel(Array.from(selected)[0])
               : `${selected.size} genres`;
 
     return (

@@ -15,16 +15,19 @@ let cachedPromise = null;
 /**
  * @typedef {object} CatalogEntry
  * @property {number} mal_id
- * @property {string} title
- * @property {string[]} synonyms
- * @property {string} type
+ * @property {string} title                 manami primary title (usually romaji)
+ * @property {string | null} title_english  AniList English title
+ * @property {string[]} synonyms            Latin-script alt titles, shortest first ("AoT")
+ * @property {string} type                  TV | ONA | MOVIE | OVA | SPECIAL
  * @property {number | null} episodes
- * @property {string} status
+ * @property {string} status                FINISHED | ONGOING | UPCOMING | UNKNOWN
  * @property {number | null} year
  * @property {string | null} season
- * @property {string | null} picture
- * @property {string | null} thumbnail
- * @property {string[]} tags
+ * @property {string | null} picture        AniList extraLarge cover, MAL as fallback
+ * @property {string | null} color          dominant cover colour, used as placeholder
+ * @property {string[]} genres              AniList genres (English)
+ * @property {number | null} popularity     AniList users tracking the show
+ * @property {{mal_id: number, popularity: number} | null} prequel
  */
 
 /**
@@ -57,13 +60,6 @@ export const loadCatalog = () => {
         });
 
     return cachedPromise;
-};
-
-/** Pick a uniformly random entry from the whole catalog. */
-export const pickRandomFromCatalog = (catalog) => {
-    const { data } = catalog;
-    if (data.length === 0) return null;
-    return data[Math.floor(Math.random() * data.length)];
 };
 
 /** Find a single entry by its MAL id. O(n) but the catalog is small enough. */

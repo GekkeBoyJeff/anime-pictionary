@@ -9,9 +9,11 @@
 import { useRef } from "react";
 import { cn } from "../../lib/cn.js";
 import { formatSeason } from "../../lib/filters.js";
+import { useDismissableDetails } from "../../hooks/useDismissableDetails.js";
 
 export const SeasonPicker = ({ seasons, value, onChange, className }) => {
     const ref = useRef(null);
+    useDismissableDetails(ref);
 
     const handleSelect = (season) => {
         onChange(season);

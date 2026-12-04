@@ -40,14 +40,16 @@ jobs:
 
             - run: npm ci
 
+            # The app is fully static: no secrets or API keys are needed.
+            # Unit tests guard the curated hint data and search behaviour.
+            - run: npm test
+
             # VITE_BASE defaults to the repo name so a project-page URL works
-            # without any extra config. Override by setting the `VITE_BASE`
-            # repo secret to "/" when moving to a custom domain.
+            # without any extra config. Change it to "/" when moving to a
+            # custom domain.
             - name: Build
               env:
                   VITE_BASE: /${{ env.REPO_NAME }}/
-                  VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-                  VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
               run: npm run build
 
             # Unique artifact name per attempt. Without this, clicking
